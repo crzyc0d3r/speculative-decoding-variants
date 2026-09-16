@@ -1,0 +1,15 @@
+# Only needed for the two examples that run on real weights.
+#
+#   examples/hf_assisted_generation.py  -> torch, transformers, accelerate
+#   examples/vllm_speculative.py        -> vllm
+#
+# Install a torch build that matches your CUDA version; see pytorch.org.
+# Universal Assisted Generation (cross-tokenizer drafting) needs
+# transformers >= 4.46.
+
+torch>=2.1
+transformers>=4.46
+accelerate>=0.26
+
+# Optional, and Linux + CUDA only.
+# vllm>=0.6
