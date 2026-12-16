@@ -1,8 +1,8 @@
-# Speculative Decoding Variants
+# Speculative decoding variants
 
-A runnable study of speculative decoding: the two-model baseline, plus the four
-ways to fold drafting into the target model itself — with a cost model that
-says which one actually wins.
+Compare five approaches to speculative decoding. One uses a separate draft model and four reuse the target model. The cost model shows when each strategy saves time and when verification or drafting cancels the gain.
+
+[Run the project](#running-it) · [Code map](#code-map)
 
 ## Why this exists
 
@@ -37,22 +37,7 @@ serving stack: **tokens emitted per unit of total work**.
 
 Every variant shares one structure. Only the `draft` box differs.
 
-```mermaid
-flowchart TD
-    A[Prefix so far] --> B{Drafter}
-    B -->|proposes gamma tokens| C[Draft tokens + distributions q]
-    C --> D[Target model:<br/>ONE batched forward pass<br/>scores every drafted position]
-    D --> E{Compare q against p<br/>position by position}
-    E -->|all gamma accepted| F[Emit gamma tokens<br/>+ 1 free bonus token]
-    E -->|first mismatch at k| G[Emit k accepted tokens<br/>+ target's correction<br/>discard the rest]
-    F --> H[Extend KV cache<br/>with accepted tokens]
-    G --> H
-    H --> A
-
-    style D fill:#2d3748,color:#fff
-    style F fill:#22543d,color:#fff
-    style G fill:#742a2a,color:#fff
-```
+![Speculative decoding variants · Architecture and data flow](docs/architecture.svg)
 
 Best case with `gamma=5`: all five accepted plus a bonus token the same pass
 already computed — **six tokens from one target pass**. Worst case: everything
@@ -65,24 +50,7 @@ context. They compose — they are not alternatives.
 
 ## The five strategies
 
-```mermaid
-flowchart LR
-    R[Where does the draft<br/>come from?] --> S[Separate model]
-    R --> T[Inside the target]
-
-    S --> S1["<b>Two-model</b><br/>small LM, autoregressive<br/>cost: k x drafter pass"]
-
-    T --> T1["<b>EAGLE</b><br/>head on penultimate<br/>hidden state<br/>cost: k x head pass"]
-    T --> T2["<b>Medusa</b><br/>parallel heads + tree<br/>cost: 1 sweep, flat in k"]
-    T --> T3["<b>Self-speculative</b><br/>target's own first N layers<br/>cost: k x exit_fraction"]
-    T --> T4["<b>Diffusion</b><br/>block refined in parallel<br/>cost: steps, flat in k"]
-
-    style S1 fill:#2c5282,color:#fff
-    style T1 fill:#2c5282,color:#fff
-    style T2 fill:#553c9a,color:#fff
-    style T3 fill:#2c5282,color:#fff
-    style T4 fill:#553c9a,color:#fff
-```
+![Where draft tokens come from in each speculative decoding variant.](docs/draft-tokens.svg)
 
 Purple = drafting cost is **flat in the draft length**. That single property
 changes where the optimal `gamma` sits, and `examples/run_comparison.py`
@@ -182,22 +150,22 @@ speculative-decoding-variants/
 
 | File | Responsibility |
 |---|---|
-| `specdec/toy_lm.py` | Turns "a language model" into what the algorithm actually consumes: prefix → distribution. `ToyLM` is a deterministic pseudo-random target; `ApproximateLM` is a drafter's degraded view of it, controlled by one `fidelity` knob (1.0 = identical, 0.0 = noise). Lets the whole study run on CPU with no weights. |
-| `specdec/verification.py` | The half that never changes. `verify_linear` implements both the greedy rule and distribution-preserving speculative sampling (accept with `min(1, p/q)`, resample from `max(0, p-q)` on rejection). `verify_tree` implements Medusa-style tree verification. Both always emit one extra token — the correction, or the free bonus. |
-| `specdec/drafters.py` | The half that does change. Each variant is a `fidelity` curve plus a `cost` curve: autoregressive drafters keep quality flat and pay per token; Medusa and diffusion pay once but decay with depth. Returns a `Draft` carrying tokens, distributions, cost, and node count. |
-| `specdec/cost_model.py` | Every latency in one place, denominated in *one target forward pass = 1.0*. Includes the marginal cost of each extra candidate-tree node. Retune these for your hardware — the rankings depend on them. |
-| `specdec/simulate.py` | Runs draft → verify → extend until *n* tokens exist, and reports acceptance rate, tokens per target pass, drafting cost share, and `tokens_per_cost` (baseline decoding = 1.00x). `sweep_gamma` traces the draft-length curve. |
-| `examples/run_comparison.py` | Four tables: head-to-head, the `gamma` sweep, the drafter-size inversion, and temperature under sampling. Runs in seconds on a laptop. |
-| `examples/hf_assisted_generation.py` | The real thing on real weights. Speculative decoding in Transformers is one argument — `assistant_model` — and this times it against the baseline and asserts the outputs match. Also documents the tokenizer constraint and Universal Assisted Generation. |
-| `examples/vllm_speculative.py` | Serving configs for draft-model, EAGLE, n-gram and MTP drafting. Covers both the legacy keyword form and the current `speculative_config` dict, because the API moved between engine versions. |
-| `tests/test_verification.py` | Proves greedy speculative decoding is byte-identical to plain greedy decoding at every fidelity from 0.0 to 1.0, and Monte-Carlos the sampling path against the target distribution. Runs under pytest or standalone. |
-| `variants/core.py` | The numeric primitives implementation B needs without numpy: `argmax`, `normalize`, and inverse-CDF `sample`. |
-| `variants/target.py` | The target model, plus the prediction heads the multi-head drafter reads from. Deterministic, hash-derived, `random.Random` based. |
-| `variants/drafters.py` | Four drafters — two-model, feature (EAGLE-style), multi-head (Medusa-style) and early-exit — each returning a `Draft` of candidate *levels*. Every drafter also reports a `memory_note()`, which is the question that usually decides the choice in production. |
-| `variants/verify.py` | `verify_greedy` handles both linear drafts and candidate trees (a level passes if *any* candidate matches); `verify_sampling` implements the distribution-preserving rule. |
-| `variants/cost.py` | Same relative-cost idea as `specdec/cost_model.py`, plus `batch_pressure`: a 0–1 knob that attenuates the gain to reflect a GPU already saturated by other requests. |
-| `variants/benchmark.py` | Averages a variant over many independent cycles and formats the comparison table. |
-| `cli.py` | `compare`, `sweep` and `equivalence` subcommands over implementation B. |
+| [`specdec/toy_lm.py`](specdec/toy_lm.py) | Turns "a language model" into what the algorithm actually consumes: prefix → distribution. `ToyLM` is a deterministic pseudo-random target; `ApproximateLM` is a drafter's degraded view of it, controlled by one `fidelity` knob (1.0 = identical, 0.0 = noise). Lets the whole study run on CPU with no weights. |
+| [`specdec/verification.py`](specdec/verification.py) | The half that never changes. `verify_linear` implements both the greedy rule and distribution-preserving speculative sampling (accept with `min(1, p/q)`, resample from `max(0, p-q)` on rejection). `verify_tree` implements Medusa-style tree verification. Both always emit one extra token — the correction, or the free bonus. |
+| [`specdec/drafters.py`](specdec/drafters.py) | The half that does change. Each variant is a `fidelity` curve plus a `cost` curve: autoregressive drafters keep quality flat and pay per token; Medusa and diffusion pay once but decay with depth. Returns a `Draft` carrying tokens, distributions, cost, and node count. |
+| [`specdec/cost_model.py`](specdec/cost_model.py) | Every latency in one place, denominated in *one target forward pass = 1.0*. Includes the marginal cost of each extra candidate-tree node. Retune these for your hardware — the rankings depend on them. |
+| [`specdec/simulate.py`](specdec/simulate.py) | Runs draft → verify → extend until *n* tokens exist, and reports acceptance rate, tokens per target pass, drafting cost share, and `tokens_per_cost` (baseline decoding = 1.00x). `sweep_gamma` traces the draft-length curve. |
+| [`examples/run_comparison.py`](examples/run_comparison.py) | Four tables: head-to-head, the `gamma` sweep, the drafter-size inversion, and temperature under sampling. Runs in seconds on a laptop. |
+| [`examples/hf_assisted_generation.py`](examples/hf_assisted_generation.py) | The real thing on real weights. Speculative decoding in Transformers is one argument — `assistant_model` — and this times it against the baseline and asserts the outputs match. Also documents the tokenizer constraint and Universal Assisted Generation. |
+| [`examples/vllm_speculative.py`](examples/vllm_speculative.py) | Serving configs for draft-model, EAGLE, n-gram and MTP drafting. Covers both the legacy keyword form and the current `speculative_config` dict, because the API moved between engine versions. |
+| [`tests/test_verification.py`](tests/test_verification.py) | Proves greedy speculative decoding is byte-identical to plain greedy decoding at every fidelity from 0.0 to 1.0, and Monte-Carlos the sampling path against the target distribution. Runs under pytest or standalone. |
+| [`variants/core.py`](variants/core.py) | The numeric primitives implementation B needs without numpy: `argmax`, `normalize`, and inverse-CDF `sample`. |
+| [`variants/target.py`](variants/target.py) | The target model, plus the prediction heads the multi-head drafter reads from. Deterministic, hash-derived, `random.Random` based. |
+| [`variants/drafters.py`](variants/drafters.py) | Four drafters — two-model, feature (EAGLE-style), multi-head (Medusa-style) and early-exit — each returning a `Draft` of candidate *levels*. Every drafter also reports a `memory_note()`, which is the question that usually decides the choice in production. |
+| [`variants/verify.py`](variants/verify.py) | `verify_greedy` handles both linear drafts and candidate trees (a level passes if *any* candidate matches); `verify_sampling` implements the distribution-preserving rule. |
+| [`variants/cost.py`](variants/cost.py) | Same relative-cost idea as `specdec/cost_model.py`, plus `batch_pressure`: a 0–1 knob that attenuates the gain to reflect a GPU already saturated by other requests. |
+| [`variants/benchmark.py`](variants/benchmark.py) | Averages a variant over many independent cycles and formats the comparison table. |
+| [`cli.py`](cli.py) | `compare`, `sweep` and `equivalence` subcommands over implementation B. |
 
 ## Running it
 
