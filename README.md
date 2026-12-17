@@ -231,7 +231,7 @@ Three effects the comparison script is built to surface:
 - **Temperature only matters on the sampling path.** Greedy decoding is
   temperature-invariant: arg-max doesn't move. Under speculative sampling, the
   expected acceptance rate is exactly the distribution overlap
-  `sum_x min(p, q) = 1 - TV(p, q)`, and the script prints the measured and
+  $`\sum_x \min(p(x),q(x))=1-\mathrm{TV}(p,q)`$, and the script prints the measured and
   analytic figures side by side.
 
 Two caveats worth stating plainly. The cost constants are modelling choices
